@@ -49,6 +49,7 @@ button.g{background:var(--gr)}button.o{background:rgba(255,255,255,.08)}
   <div class="panel">
     <h2 style="margin:0 0 4px;font-size:17px">🛒 ตะกร้า <span id="cnt" style="color:var(--am)"></span></h2>
     <div id="cart"><p class="sub">ยังไม่มีรายการ</p></div>
+    <div id="total" style="display:none;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:10px;margin-top:4px;font-size:16px"><span>ยอดรวม</span><b id="totalv" style="color:var(--am)"></b></div>
     <div class="f">
       <div><label>ชื่อ / ID Discord ลูกค้า *</label><input id="cust" placeholder="เช่น user#1234"></div>
       <div><label>ชื่อในเกม (ถ้ามี)</label><input id="ign"></div>
@@ -79,6 +80,7 @@ button.g{background:var(--gr)}button.o{background:rgba(255,255,255,.08)}
   </div>
   <label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px"><input id="shy" type="checkbox" style="width:auto"> ✨ Shiny</label>
   <div class="f" style="grid-template-columns:1fr"><div><label>หมายเหตุ</label><textarea id="note" rows="2"></textarea></div></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:15px"><span class="sub" style="margin:0">ราคา</span><b id="mprice" style="color:var(--am)"></b></div>
   <div class="row"><button class="g" id="add">เพิ่มลงตะกร้า</button><button class="o" id="cancel">ยกเลิก</button></div>
 </div></div>
 
@@ -123,6 +125,23 @@ const ULTRA_BEAST = [793,794,795,796,797,798,799,803,804,805,806];
 const PARADOX = [984,985,986,987,988,989,990,991,992,993,994,995,1005,1006,1009,1010,1020,1021,1022,1023];
 const BLOCKED = new Set([...LEGEND, ...(BLOCK_ULTRA_BEAST ? ULTRA_BEAST : []), ...(BLOCK_PARADOX ? PARADOX : [])]);
 const mons = NAMES.filter(([id]) => !BLOCKED.has(id)).map(([id, n]) => ({ id, name: pretty(n), key: n }));
+// ===== ราคา: แก้ตัวเลขตรงนี้ได้เลย =====
+const CUR = "฿";
+const PRICE = {
+  // ราคาตามจำนวน IV ที่ลูกค้าระบุ (เลือก 0 หรือ 31 นับ, "อะไรก็ได้" ไม่นับ)
+  iv: { 6: 60, 5: 50, 4: 40, 3: 30, 2: 20, 1: 10, 0: 10 },
+  shiny: 100,    // บวกเพิ่มถ้าเลือก Shiny
+  ability: 20,   // บวกเพิ่มถ้าระบุ Ability
+  nature: 20,    // บวกเพิ่มถ้าเลือก Nature (ถ้าเลือก "ไม่ระบุ" ไม่คิดเพิ่ม)
+  gender: 0      // บวกเพิ่มถ้าระบุเพศ
+};
+// =========================================
+const money = n => CUR + n.toLocaleString("th-TH");
+function unitPrice(iv, shiny, ability, nature, gender) {
+  const n = iv.filter(v => v !== "any").length;
+  return PRICE.iv[n] + (shiny ? PRICE.shiny : 0) + (ability ? PRICE.ability : 0)
+    + (nature !== "ไม่ระบุ" ? PRICE.nature : 0) + (gender !== "ไม่ระบุ" ? PRICE.gender : 0);
+}
 let shown = 60, filtered = mons, cur = null, cart = [];
 
 function toast(m, bad) {
@@ -162,11 +181,20 @@ $("ivs").innerHTML = STATS.map((s, i) =>
     IVOPT.map(([v, t]) => `<option value="${v}"${v === "31" ? " selected" : ""}>${t}</option>`).join("")
   }</select></div>`).join("");
 const ivIn = () => [...document.querySelectorAll("#ivs select")];
+const curIV = () => ivIn().map(x => x.value === "any" ? "any" : parseInt(x.value));
+const curQty = () => Math.min(99, Math.max(1, parseInt($("qty").value) || 1));
+function updPrice() {
+  const u = unitPrice(curIV(), $("shy").checked, $("abi").value.trim(), $("nat").value, $("gen").value);
+  const q = curQty();
+  $("mprice").textContent = q > 1 ? `${money(u)} × ${q} = ${money(u * q)}` : money(u);
+}
+$("sheet").addEventListener("input", updPrice);
+$("sheet").addEventListener("change", updPrice);
 function tint(x) { x.className = "v" + x.value; }
 ivIn().forEach(x => { x.onchange = () => tint(x); tint(x); });
-function setIVs(vals) { ivIn().forEach((x, i) => { x.value = vals[i]; tint(x); }); }
+function setIVs(vals) { ivIn().forEach((x, i) => { x.value = vals[i]; tint(x); }); updPrice(); }
 
-$("nat").innerHTML = NATURES.map(n => `<option>${n}</option>`).join("");
+$("nat").innerHTML = ["ไม่ระบุ", ...NATURES].map(n => `<option>${n}</option>`).join("");
 document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => {
   const p = b.dataset.p;
   const v = p === "any" ? ["any","any","any","any","any","any"] : ["31","31","31","31","31","31"];
@@ -180,22 +208,26 @@ function openModal(m) {
   cur = m; $("mname").textContent = m.name; $("mdex").textContent = "Dex #" + m.id;
   setImg($("mimg"), m.id, false); $("shy").checked = false;
   setIVs(["31","31","31","31","31","31"]); $("qty").value = 1; $("abi").value = ""; $("note").value = "";
-  $("gen").selectedIndex = 0; $("nat").selectedIndex = 0; $("modal").classList.add("on");
+  $("gen").selectedIndex = 0; $("nat").selectedIndex = 0; updPrice(); $("modal").classList.add("on");
 }
 $("shy").onchange = () => setImg($("mimg"), cur.id, $("shy").checked);
 $("cancel").onclick = () => $("modal").classList.remove("on");
 $("modal").onclick = e => { if (e.target.id === "modal") $("modal").classList.remove("on"); };
 
 $("add").onclick = () => {
-  const iv = ivIn().map(x => x.value === "any" ? "any" : parseInt(x.value));
-  cart.push({ dex: cur.id, name: cur.name, shiny: $("shy").checked, iv, nature: $("nat").value,
-    gender: $("gen").value, ability: $("abi").value.trim(), qty: Math.min(99, Math.max(1, parseInt($("qty").value) || 1)), note: $("note").value.trim() });
+  const iv = curIV();
+  const shiny = $("shy").checked, nature = $("nat").value, gender = $("gen").value, ability = $("abi").value.trim(), qty = curQty();
+  const unit = unitPrice(iv, shiny, ability, nature, gender);
+  cart.push({ dex: cur.id, name: cur.name, shiny, iv, nature, gender, ability, qty, note: $("note").value.trim(),
+    unit, subtotal: unit * qty });
   $("modal").classList.remove("on"); drawCart(); toast("เพิ่ม " + cur.name + " แล้ว");
 };
 
 function drawCart() {
   const c = $("cart"); c.textContent = "";
   $("cnt").textContent = cart.length ? "(" + cart.length + ")" : "";
+  $("total").style.display = cart.length ? "flex" : "none";
+  $("totalv").textContent = money(cart.reduce((a, it) => a + it.subtotal, 0));
   if (!cart.length) { c.innerHTML = '<p class="sub">ยังไม่มีรายการ</p>'; return; }
   cart.forEach((it, k) => {
     const d = document.createElement("div"); d.className = "item";
@@ -204,7 +236,9 @@ function drawCart() {
     const b = document.createElement("b"); b.textContent = `${it.shiny ? "✨ " : ""}${it.name} ×${it.qty}`;
     const s = document.createElement("small");
     s.textContent = STATS.map((n, i) => `${n} ${it.iv[i] === "any" ? "Any" : it.iv[i]}`).join(" / ") + ` • ${it.nature} • ${it.gender}` + (it.ability ? ` • ${it.ability}` : "") + (it.note ? ` • ${it.note}` : "");
-    t.append(b, s);
+    const pr = document.createElement("div"); pr.style.color = "var(--am)";
+    pr.textContent = it.qty > 1 ? `${money(it.unit)} × ${it.qty} = ${money(it.subtotal)}` : money(it.subtotal);
+    t.append(b, s, pr);
     const x = document.createElement("button"); x.className = "o"; x.textContent = "ลบ";
     x.onclick = () => { cart.splice(k, 1); drawCart(); };
     d.append(im, t, x); c.appendChild(d);
@@ -215,7 +249,7 @@ $("send").onclick = async () => {
   if (!cart.length) return toast("ตะกร้ายังว่าง", true);
   if (!$("cust").value.trim()) return toast("กรุณากรอกชื่อ/ID Discord", true);
   if (!SCRIPT_URL) return toast("ยังไม่ได้ตั้งค่า SCRIPT_URL ในไฟล์", true);
-  const order = { customer: $("cust").value.trim(), ign: $("ign").value.trim(), items: cart };
+  const order = { customer: $("cust").value.trim(), ign: $("ign").value.trim(), items: cart, total: cart.reduce((a, it) => a + it.subtotal, 0) };
   $("send").disabled = true;
   try {
     await fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(order) });
